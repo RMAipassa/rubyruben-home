@@ -1,0 +1,9 @@
+{
+  "name": "rubyruben-home",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "prod:auto-update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-prod-auto-update.ps1"
+  }
+}
