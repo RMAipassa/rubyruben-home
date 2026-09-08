@@ -82,7 +82,7 @@ async function setAdminPassword() {
   const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
   const password = await prompt.question('New portal admin password: ');
   prompt.close();
-  if (password.length < 12) throw new Error('Use at least 12 characters.');
+  if (password.length < 10) throw new Error('Use at least 10 characters.');
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
   await mkdir(dataDirectory, { recursive: true });
