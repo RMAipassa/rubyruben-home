@@ -23,6 +23,23 @@ function parseKeyValueFile(contents) {
   }));
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
+}
+
+function renderServers(servers) {
+  if (servers.length === 0) return '<p class="note">No AMP game instances found.</p>';
+  return servers.map((server) => {
+    const address = server.publicAddress;
+    const description = address ? `Public address ready${server.port ? ` · local port ${server.port}` : ''}` : `Local-only${server.port ? ` · local port ${server.port}` : ''}`;
+    return `<article class="server-card">
+      <div class="online"><i></i>${address ? 'PUBLIC' : 'LOCAL ONLY'}</div>
+      <div class="server-copy"><span>${escapeHtml(server.game)}</span><h3>${escapeHtml(server.name)}</h3><p>${escapeHtml(description)}</p></div>
+      <div class="connect">${address ? `<code>${escapeHtml(address)}</code>` : '<span class="pending">PUBLIC TUNNEL NOT CONFIGURED</span>'}</div>
+    </article>`;
+  }).join('');
+}
+
 async function discoverServers() {
   const instances = await readdir(ampInstancesDirectory, { withFileTypes: true });
   const servers = await Promise.all(instances.filter((entry) => entry.isDirectory()).map(async (entry) => {
@@ -64,7 +81,22 @@ http.createServer(async (request, response) => {
     return;
   }
 
-  const relativePath = requestPath === '/' ? 'index.html' : requestPath.replace(/^\/+/, '');
+  if (requestPath === '/') {
+    try {
+      const [template, servers] = await Promise.all([
+        readFile(path.join(publicDirectory, 'index.html'), 'utf8'),
+        discoverServers(),
+      ]);
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(template.replace('<!-- SERVER_LIST -->', renderServers(servers)));
+    } catch (error) {
+      console.error('Unable to render portal:', error.message);
+      response.writeHead(500).end('Unable to load the home portal.');
+    }
+    return;
+  }
+
+  const relativePath = requestPath.replace(/^\/+/, '');
   const filePath = path.resolve(publicDirectory, relativePath);
 
   if (!filePath.startsWith(`${publicDirectory}${path.sep}`)) {
