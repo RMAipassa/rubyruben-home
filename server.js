@@ -76,7 +76,7 @@ http.createServer(async (request, response) => {
     const file = await readFile(filePath);
     response.writeHead(200, {
       'Content-Type': contentTypes[path.extname(filePath)] || 'application/octet-stream',
-      'Cache-Control': 'public, max-age=300',
+      'Cache-Control': 'no-store',
     });
     response.end(file);
   } catch {
