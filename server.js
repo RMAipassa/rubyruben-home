@@ -10,6 +10,7 @@ const ampInstancesDirectory = process.env.AMP_INSTANCES_DIRECTORY || 'C:\\AMPDat
 const dataDirectory = process.env.RUBYRUBEN_HOME_DATA || path.join(process.env.ProgramData || __dirname, 'rubyruben-home');
 const addressesPath = path.join(dataDirectory, 'public-addresses.json');
 const adminPasswordPath = path.join(dataDirectory, 'admin-password.json');
+const ampCredentialsPath = path.join(dataDirectory, 'amp-credentials.json');
 const defaultPublicAddresses = {
   cobblemon01: 'cobblemon.rubyruben.nl',
 };
@@ -36,9 +37,9 @@ function renderServers(servers) {
   if (servers.length === 0) return '<p class="note">No AMP game instances found.</p>';
   return servers.map((server) => {
     const address = server.publicAddress;
-    const description = address ? `Public address ready${server.port ? ` · local port ${server.port}` : ''}` : `Local-only${server.port ? ` · local port ${server.port}` : ''}`;
+    const description = `${server.status}${address ? ' · public address ready' : ' · local-only'}${server.port ? ` · local port ${server.port}` : ''}`;
     return `<article class="server-card">
-      <div class="online"><i></i>${address ? 'PUBLIC' : 'LOCAL ONLY'}</div>
+      <div class="online status-${server.status.toLowerCase().replaceAll(' ', '-')}"><i></i>${escapeHtml(server.status)}</div>
       <div class="server-copy"><span>${escapeHtml(server.game)}</span><h3>${escapeHtml(server.name)}</h3><p>${escapeHtml(description)}</p></div>
       <div class="connect">${address ? `<code>${escapeHtml(address)}</code>` : '<span class="pending">PUBLIC TUNNEL NOT CONFIGURED</span>'}</div>
     </article>`;
@@ -56,6 +57,38 @@ async function getPublicAddresses() {
 async function savePublicAddresses(addresses) {
   await mkdir(dataDirectory, { recursive: true });
   await writeFile(addressesPath, `${JSON.stringify(addresses, null, 2)}\n`, 'utf8');
+}
+
+async function getAmpCredentials() {
+  return JSON.parse(await readFile(ampCredentialsPath, 'utf8'));
+}
+
+async function getAmpStatuses() {
+  try {
+    const credentials = await getAmpCredentials();
+    const loginResponse = await fetch('http://127.0.0.1:8080/API/Core/Login', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: credentials.username, password: credentials.password, token: '', rememberMe: false }),
+    });
+    const token = loginResponse.headers.get('authorization');
+    if (!token) throw new Error('AMP login did not return a session token.');
+
+    const instancesResponse = await fetch('http://127.0.0.1:8080/API/ADSModule/GetInstances', {
+      method: 'POST',
+      headers: { Accept: 'application/json', Authorization: token, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const groups = await instancesResponse.json();
+    const stateNames = { 0: 'Idle', 20: 'Running', 50: 'Sleeping', 60: 'Idle' };
+    return new Map(groups.flatMap((group) => group.AvailableInstances || []).map((instance) => [
+      instance.InstanceName,
+      instance.Running ? (stateNames[instance.AppState] || 'Offline') : 'Offline',
+    ]));
+  } catch (error) {
+    console.error('Unable to read AMP instance statuses:', error.message);
+    return new Map();
+  }
 }
 
 async function isAdmin(request) {
@@ -90,8 +123,19 @@ async function setAdminPassword() {
   console.log('Portal admin password saved.');
 }
 
+async function setAmpCredentials() {
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const username = await prompt.question('AMP admin username: ');
+  const password = await prompt.question('AMP admin password: ');
+  prompt.close();
+  if (!username || !password) throw new Error('AMP username and password are required.');
+  await mkdir(dataDirectory, { recursive: true });
+  await writeFile(ampCredentialsPath, `${JSON.stringify({ username, password })}\n`, 'utf8');
+  console.log('AMP credentials saved.');
+}
+
 async function discoverServers() {
-  const publicAddresses = await getPublicAddresses();
+  const [publicAddresses, ampStatuses] = await Promise.all([getPublicAddresses(), getAmpStatuses()]);
   const instances = await readdir(ampInstancesDirectory, { withFileTypes: true });
   const servers = await Promise.all(instances.filter((entry) => entry.isDirectory()).map(async (entry) => {
     const instanceDirectory = path.join(ampInstancesDirectory, entry.name);
@@ -111,14 +155,20 @@ async function discoverServers() {
       game: gameName,
       port: gamePort || null,
       publicAddress: publicAddresses[entry.name] || null,
+      status: ampStatuses.get(entry.name) || 'Unavailable',
     };
   }));
 
   return servers.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-if (process.argv[2] === 'set-admin-password') {
-  setAdminPassword().catch((error) => {
+const setupCommands = {
+  'set-admin-password': setAdminPassword,
+  'set-amp-credentials': setAmpCredentials,
+};
+
+if (setupCommands[process.argv[2]]) {
+  setupCommands[process.argv[2]]().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });
