@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Manage Addresses | Ruby Ruben</title>
+    <title>Manage Portal | Ruby Ruben</title>
     <link rel="stylesheet" href="/admin.css">
   </head>
   <body>
     <main>
-      <header><a href="/">&larr; RUBYRUBEN.NL</a><span>ADMIN / PUBLIC ENDPOINTS</span></header>
+      <header><a href="/">&larr; RUBYRUBEN.NL</a><span>PORTAL ADMIN</span></header>
       <section>
         <p class="eyebrow">AMP DISCOVERY</p>
         <h1>Manage public addresses</h1>
@@ -16,6 +16,12 @@
         <form id="servers"><p>Loading AMP servers...</p></form>
         <button id="save" type="submit" form="servers">SAVE PUBLIC ADDRESSES</button>
         <p id="notice" role="status"></p>
+      </section>
+      <section class="project-settings">
+        <h2>Project cards</h2>
+        <form id="projects"><p>Loading projects...</p></form>
+        <button id="save-projects" type="submit" form="projects" disabled>SAVE PROJECT CARDS</button>
+        <p id="project-notice" role="status"></p>
       </section>
     </main>
     <script src="/admin.js"></script>

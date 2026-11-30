@@ -1,7 +1,7 @@
 const http = require('node:http');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { mkdir, readFile, readdir, writeFile } = require('node:fs/promises');
+const { mkdir, readFile, readdir, rename, rm, writeFile } = require('node:fs/promises');
 const readline = require('node:readline/promises');
 
 const port = Number(process.env.PORT || 3333);
@@ -9,6 +9,7 @@ const publicDirectory = path.join(__dirname, 'public');
 const ampInstancesDirectory = process.env.AMP_INSTANCES_DIRECTORY || 'C:\\AMPDatastore\\Instances';
 const dataDirectory = process.env.RUBYRUBEN_HOME_DATA || path.join(process.env.ProgramData || __dirname, 'rubyruben-home');
 const addressesPath = path.join(dataDirectory, 'public-addresses.json');
+const projectSettingsPath = path.join(dataDirectory, 'project-settings.json');
 const adminPasswordPath = path.join(dataDirectory, 'admin-password.json');
 const ampCredentialsPath = path.join(dataDirectory, 'amp-credentials.json');
 const defaultPublicAddresses = {
@@ -20,6 +21,13 @@ const defaultProjectUrls = {
   tcgscanner01: 'https://tcg.rubyruben.nl',
 };
 const appRunnerNames = new Set(['Node.js App Runner', 'Python App Runner']);
+const builtInProjects = [
+  { id: 'f1', name: 'F1 Predictions', url: 'https://f1.rubyruben.nl', color: '#e43f32', description: 'Friends leagues, race picks, and the championship chase.' },
+  { id: 'darts', name: 'Dartcounter', url: 'https://darts.rubyruben.nl', color: '#16885e', description: 'Run matches, join a lobby, and keep the scoreboard moving.' },
+];
+const projectColorPattern = /^#[0-9a-f]{6}$/i;
+const maxProjectDescriptionLength = 200;
+let projectSettingsWrite = Promise.resolve();
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -62,14 +70,72 @@ function getProjectUrl(address) {
   return null;
 }
 
+function getProjects(instances, settings) {
+  const ampProjects = instances.filter((instance) => instance.isProject).map((instance) => {
+    const url = getProjectUrl(instance.publicAddress);
+    return {
+      id: instance.id,
+      name: instance.name,
+      url,
+      color: '#4ed8da',
+      description: url ? instance.game : 'Public website unavailable',
+    };
+  });
+  return [...builtInProjects, ...ampProjects].map((project) => {
+    const saved = settings[project.id];
+    return {
+      ...project,
+      color: typeof saved?.color === 'string' && projectColorPattern.test(saved.color) ? saved.color : project.color,
+      description: typeof saved?.description === 'string' ? saved.description : project.description,
+    };
+  });
+}
+
+function getProjectTextColor(color) {
+  const channels = color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16) / 255);
+  const [red, green, blue] = channels.map((channel) => (
+    channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  ));
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  return luminance >= 0.179 ? '#000' : '#fff';
+}
+
 function renderProjects(projects) {
-  return projects.map((project) => {
-    const url = getProjectUrl(project.publicAddress);
-    const copy = `<div><strong>${escapeHtml(project.name)}</strong><small>${url ? escapeHtml(project.game) : 'Public website unavailable'}</small></div>`;
-    return url
-      ? `<a class="project project-amp" href="${escapeHtml(url)}">${copy}<b aria-hidden="true">&nearr;</b></a>`
-      : `<article class="project project-amp">${copy}</article>`;
+  return projects.map((project, index) => {
+    const isBuiltIn = index < builtInProjects.length;
+    const card = `class="project${isBuiltIn ? '' : ' project-amp'}" style="--project-color:${project.color};--project-text:${getProjectTextColor(project.color)}"`;
+    const number = isBuiltIn ? `<span>${String(index + 1).padStart(2, '0')}</span>` : '';
+    const description = project.description ? `<small>${escapeHtml(project.description)}</small>` : '';
+    const copy = `${number}<div><strong>${escapeHtml(project.name)}</strong>${description}</div>`;
+    return project.url
+      ? `<a ${card} href="${escapeHtml(project.url)}">${copy}<b aria-hidden="true">&nearr;</b></a>`
+      : `<article ${card}>${copy}</article>`;
   }).join('');
+}
+
+async function getProjectSettings() {
+  try {
+    return JSON.parse(await readFile(projectSettingsPath, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
+function saveProjectSettings(updates) {
+  const save = projectSettingsWrite.then(async () => {
+    const settings = { ...await getProjectSettings(), ...updates };
+    await mkdir(dataDirectory, { recursive: true });
+    const temporaryPath = `${projectSettingsPath}.${crypto.randomUUID()}.tmp`;
+    try {
+      await writeFile(temporaryPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+      await rename(temporaryPath, projectSettingsPath);
+    } finally {
+      await rm(temporaryPath, { force: true });
+    }
+  });
+  projectSettingsWrite = save.catch(() => {});
+  return save;
 }
 
 async function getPublicAddresses() {
@@ -203,7 +269,7 @@ if (setupCommands[process.argv[2]]) {
 } else {
   http.createServer(async (request, response) => {
     const requestPath = new URL(request.url, `http://${request.headers.host}`).pathname;
-    if (requestPath === '/admin' || requestPath === '/api/admin/servers') {
+    if (requestPath === '/admin' || requestPath === '/api/admin/servers' || requestPath === '/api/admin/projects') {
       if (!await isAdmin(request)) {
         response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Ruby Ruben admin", charset="UTF-8"' }).end('Authentication required.');
         return;
@@ -211,6 +277,34 @@ if (setupCommands[process.argv[2]]) {
       if (requestPath === '/admin') {
         const page = await readFile(path.join(publicDirectory, 'admin.html'));
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(page);
+        return;
+      }
+      if (requestPath === '/api/admin/projects') {
+        try {
+          if (request.method === 'GET') {
+            const [instances, settings] = await Promise.all([discoverServers(), getProjectSettings()]);
+            const projects = getProjects(instances, settings);
+            response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(projects));
+            return;
+          }
+          if (request.method === 'PUT') {
+            const updates = await readJson(request).catch(() => null);
+            if (!updates || typeof updates !== 'object' || Array.isArray(updates) || Object.entries(updates).some(([id, project]) =>
+              !/^[a-z0-9_-]+$/i.test(id) || typeof project?.color !== 'string' || !projectColorPattern.test(project.color) ||
+              typeof project.description !== 'string' || project.description.length > maxProjectDescriptionLength
+            )) {
+              response.writeHead(400).end('Provide a color and a description of up to 200 characters for each project.');
+              return;
+            }
+            await saveProjectSettings(updates);
+            response.writeHead(204).end();
+            return;
+          }
+          response.writeHead(405, { Allow: 'GET, PUT' }).end();
+        } catch (error) {
+          console.error('Unable to manage project settings:', error.message);
+          response.writeHead(500).end('Unable to manage project settings.');
+        }
         return;
       }
       if (request.method === 'GET') {
@@ -248,13 +342,14 @@ if (setupCommands[process.argv[2]]) {
 
     if (requestPath === '/') {
       try {
-        const [template, servers] = await Promise.all([
+        const [template, servers, settings] = await Promise.all([
           readFile(path.join(publicDirectory, 'index.html'), 'utf8'),
           discoverServers(),
+          getProjectSettings(),
         ]);
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(template
-          .replace('<!-- PROJECT_LIST -->', () => renderProjects(servers.filter((server) => server.isProject)))
+          .replace('<!-- PROJECT_LIST -->', () => renderProjects(getProjects(servers, settings)))
           .replace('<!-- SERVER_LIST -->', () => renderServers(servers.filter((server) => !server.isProject))));
       } catch (error) {
         console.error('Unable to render portal:', error.message);
