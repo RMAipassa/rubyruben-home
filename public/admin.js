@@ -8,7 +8,10 @@ function escapeHtml(value) {
 async function loadServers() {
   const response = await fetch('/api/admin/servers');
   const servers = await response.json();
-  form.innerHTML = servers.map((server) => `<label><span><strong>${escapeHtml(server.name)}</strong><small>${escapeHtml(server.game)}${server.port ? ` · local port ${server.port}` : ''}</small></span><input name="${escapeHtml(server.id)}" value="${escapeHtml(server.publicAddress || '')}" placeholder="Public address, for example ark.rubyruben.nl"></label>`).join('');
+  form.innerHTML = servers.map((server) => {
+    const placeholder = server.isProject ? 'https://example.rubyruben.nl' : 'ark.rubyruben.nl';
+    return `<label><span><strong>${escapeHtml(server.name)}</strong><small>${escapeHtml(server.game)}${server.port ? ` · local port ${server.port}` : ''}</small></span><input name="${escapeHtml(server.id)}" value="${escapeHtml(server.publicAddress || '')}" placeholder="${placeholder}"></label>`;
+  }).join('');
 }
 
 form.addEventListener('submit', async (event) => {

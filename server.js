@@ -14,6 +14,12 @@ const ampCredentialsPath = path.join(dataDirectory, 'amp-credentials.json');
 const defaultPublicAddresses = {
   cobblemon01: 'cobblemon.rubyruben.nl',
 };
+const defaultProjectUrls = {
+  Daymark01: 'https://daymark.rubyruben.nl',
+  'quietleaf-service01': 'https://quietleaf.rubyruben.nl',
+  tcgscanner01: 'https://tcg.rubyruben.nl',
+};
+const appRunnerNames = new Set(['Node.js App Runner', 'Python App Runner']);
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -46,11 +52,31 @@ function renderServers(servers) {
   }).join('');
 }
 
+function getProjectUrl(address) {
+  try {
+    const url = new URL(address);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function renderProjects(projects) {
+  return projects.map((project) => {
+    const url = getProjectUrl(project.publicAddress);
+    const copy = `<div><strong>${escapeHtml(project.name)}</strong><small>${url ? escapeHtml(project.game) : 'Public website unavailable'}</small></div>`;
+    return url
+      ? `<a class="project project-amp" href="${escapeHtml(url)}">${copy}<b aria-hidden="true">&nearr;</b></a>`
+      : `<article class="project project-amp">${copy}</article>`;
+  }).join('');
+}
+
 async function getPublicAddresses() {
   try {
-    return JSON.parse(await readFile(addressesPath, 'utf8'));
+    return { ...defaultProjectUrls, ...JSON.parse(await readFile(addressesPath, 'utf8')) };
   } catch {
-    return defaultPublicAddresses;
+    return { ...defaultProjectUrls, ...defaultPublicAddresses };
   }
 }
 
@@ -147,12 +173,14 @@ async function discoverServers() {
     const isMinecraft = module === 'MinecraftModule';
     const displayName = config['AMP.FriendlyName'] || entry.name;
     const gameName = isMinecraft ? 'Minecraft Java' : moduleConfig['App.DisplayName'] || module;
+    const isProject = module === 'GenericModule' && appRunnerNames.has(gameName);
     const gamePort = isMinecraft ? moduleConfig['Minecraft.PortNumber'] : moduleConfig['App.PrimaryApplicationPortRef'] ? JSON.parse(moduleConfig['App.Ports'] || '[]').find((portInfo) => portInfo.Ref === moduleConfig['App.PrimaryApplicationPortRef'])?.Port : null;
 
     return {
       id: entry.name,
       name: displayName,
       game: gameName,
+      ...(isProject ? { isProject: true } : {}),
       port: gamePort || null,
       publicAddress: publicAddresses[entry.name] || null,
       status: ampStatuses.get(entry.name) || 'Unavailable',
@@ -194,6 +222,7 @@ if (setupCommands[process.argv[2]]) {
         const addresses = await getPublicAddresses();
         for (const [id, address] of Object.entries(updates)) {
           if (typeof address === 'string' && address.trim()) addresses[id] = address.trim();
+          else if (Object.hasOwn(defaultProjectUrls, id)) addresses[id] = null;
           else delete addresses[id];
         }
         await savePublicAddresses(addresses);
@@ -208,7 +237,7 @@ if (setupCommands[process.argv[2]]) {
       try {
         const servers = await discoverServers();
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify(servers));
+        response.end(JSON.stringify(servers.filter((server) => !server.isProject)));
       } catch (error) {
         console.error('Unable to discover AMP servers:', error.message);
         response.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -224,7 +253,9 @@ if (setupCommands[process.argv[2]]) {
           discoverServers(),
         ]);
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        response.end(template.replace('<!-- SERVER_LIST -->', renderServers(servers)));
+        response.end(template
+          .replace('<!-- PROJECT_LIST -->', () => renderProjects(servers.filter((server) => server.isProject)))
+          .replace('<!-- SERVER_LIST -->', () => renderServers(servers.filter((server) => !server.isProject))));
       } catch (error) {
         console.error('Unable to render portal:', error.message);
         response.writeHead(500).end('Unable to load the home portal.');
